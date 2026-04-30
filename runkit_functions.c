@@ -364,7 +364,7 @@ static void php_runkit_arginfo_type_addref(zend_arg_info *arginfo)
 #else
 	zend_type type = arginfo->type;
     if (ZEND_TYPE_HAS_LIST(type)) {
-		zend_type *atomic_type;
+		const zend_type *atomic_type;
 		zend_type_list *type_list = ZEND_TYPE_LIST(type);
 		size_t size_in_bytes = ZEND_TYPE_LIST_SIZE(type_list->num_types);
 		zend_type_list *new_type_list = emalloc(size_in_bytes);
@@ -422,17 +422,23 @@ static void php_runkit_function_copy_ctor_same_type(zend_function *fe, zend_stri
 		// TODO: Look into other php 7.4 changes required for d57cd36e47b627dee5b825760163f8e62e23ab28
 
 		if (op_array->static_variables) {
-			// Similar to zend_closures.c's zend_create_closure copying static variables, zend_compile.c's do_bind_function
+			HashTable *static_vars = op_array->static_variables;
+#if PHP_VERSION_ID >= 80200
+			/* For closures with 'use' vars, copy bound values from runtime map */
+			if ((fe->common.fn_flags & ZEND_ACC_CLOSURE) && ZEND_MAP_PTR_GET(op_array->static_variables_ptr)) {
+				static_vars = ZEND_MAP_PTR_GET(op_array->static_variables_ptr);
+			}
+			/* Use new map slot to prevent sharing state with original */
+			ZEND_MAP_PTR_NEW(op_array->static_variables_ptr);
+#endif
 			// TODO: Does that work with references?
 			// 979: This seems to be calling an internal function returning a reference, then crashing?
 			// ZEND_ASSERT((call->func->common.fn_flags & ZEND_ACC_RETURN_REFERENCE)
 			// 	? Z_ISREF_P(ret) : !Z_ISREF_P(ret));
-			op_array->static_variables = zend_array_dup(op_array->static_variables);
+			op_array->static_variables = zend_array_dup(static_vars);
 #if PHP_VERSION_ID >= 70400
 #if PHP_VERSION_ID >= 80200
-			/* zend_shutdown_executor_values frees static_variables, destroy_op_array frees static_variables_ptr */
-			HashTable *ht_dup = zend_array_dup(op_array->static_variables);
-			ZEND_MAP_PTR_INIT(op_array->static_variables_ptr, ht_dup);
+			ZEND_MAP_PTR_INIT(op_array->static_variables_ptr, zend_array_dup(op_array->static_variables));
 #else
 			ZEND_MAP_PTR_INIT(op_array->static_variables_ptr, &(op_array->static_variables));
 #endif
@@ -444,6 +450,7 @@ static void php_runkit_function_copy_ctor_same_type(zend_function *fe, zend_stri
 			run_time_cache = pemalloc(op_array->cache_size, 1);
 			memset(run_time_cache, 0, op_array->cache_size);
 #ifdef ZEND_MAP_PTR_SET
+			ZEND_MAP_PTR_NEW(op_array->run_time_cache);
 			ZEND_MAP_PTR_SET(op_array->run_time_cache, run_time_cache);
 #else
 			op_array->run_time_cache = run_time_cache;
@@ -988,7 +995,7 @@ static void php_runkit_free_reflection_function(zend_function *fptr)
    Copied from ext/reflection/php_reflection.c */
 static inline reflection_object *reflection_object_from_obj(zend_object *obj)
 {
-	return (reflection_object *)((char *)(obj)-XtOffsetOf(reflection_object, zo));
+	return (reflection_object *)((char *)(obj)-offsetof(reflection_object, zo));
 }
 /* }}} */
 
